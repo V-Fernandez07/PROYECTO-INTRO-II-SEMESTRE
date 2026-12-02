@@ -1,3 +1,6 @@
+'''
+Librerias utilizadas
+'''
 import os
 import tkinter as tk
 import ctypes
@@ -6,6 +9,9 @@ from PIL import Image, ImageTk
 from simulador import Simulador
 from configuracion import Elemento, tamano_minimo, tamano_maximo
 
+'''
+Rutas para acceder a los recursos y sonido del juego
+'''
 RUTA_BASE = os.path.dirname(os.path.abspath(__file__))
 RUTA_RECURSOS = os.path.join(RUTA_BASE, 'recursos')
 RUTA_MUSICA = os.path.join(RUTA_RECURSOS, 'audio', 'audio-juego.mp3')
@@ -16,26 +22,30 @@ TAMANO_LIENZO_MAXIMO = 600
 
 
 def calcular_tamano_lienzo(tamano_matriz):
-    """Devuelve el tamaño visual proporcional al tamaño de la matriz."""
-    proporcion = (tamano_matriz - tamano_minimo) / (tamano_maximo - tamano_minimo)
-    lado = TAMANO_LIENZO_MINIMO + proporcion * (TAMANO_LIENZO_MAXIMO - TAMANO_LIENZO_MINIMO)
-    return round(lado)
+    """Mantiene fijo el tamaño visual del mundo."""
+    return 400
 
 
 ANCHO_MUNDO = calcular_tamano_lienzo(simulador.tamano)
 ALTO_MUNDO = ANCHO_MUNDO
+'''
+Variables de control del estado actual de la interfaz
+'''
 elemento_seleccionado = Elemento.arena
 simulacion_pausada = False
 modo_rectangulo = False
 primera_esquina = None
 musica_activa = False
 tamano_celda = ANCHO_MUNDO / simulador.tamano
-imagenes_originales = {}
+imagenes_originales = {} #Almacenamiento de imagenes y casillas del mundo
 imagenes_tk = {}
 casillas = []
 valores_visibles = []
+'''
+Relaciona cada elemento con su imagen correspondiente
+'''
 
-archivos = {
+archivos = { 
     Elemento.arena: ('texturas', 'arena.png'),
     Elemento.agua: ('texturas', 'agua.png'),
     Elemento.piedra: ('texturas', 'piedra.png'),
@@ -57,9 +67,12 @@ def cargar_png(carpeta, nombre):
 
 
 def preparar_imagenes():
-    """Prepara las imágenes del mundo para el tamaño actual de la matriz."""
+    """Prepara las imágenes del mundo para el tamaño actual de la matriz. dejamos espacio para distinguir entre casillas"""
     imagenes_tk.clear()
-    lado = max(1, round(tamano_celda))
+    lado = max(1, int(tamano_celda) - 1)
+    '''
+    Recorremos las imagenes y las adaptamos al tamano de las casillas
+    '''
     for elemento, (carpeta, nombre) in archivos.items():
         if elemento not in imagenes_originales:
             imagenes_originales[elemento] = cargar_png(carpeta, nombre)
@@ -77,15 +90,18 @@ def preparar_imagenes():
 def reconstruir_lienzo():
     """Crea el fondo y las casillas que se actualizarán durante la simulación."""
     global casillas, valores_visibles
-    lienzo.delete('all')
+    lienzo.delete('all') #Elimina el contenido anterior y coloca el fondo del mundo
     lienzo.create_image(0, 0, image=imagenes_tk['cielo'], anchor='nw')
     lienzo.create_image(ANCHO_MUNDO // 2, ALTO_MUNDO, image=imagenes_tk['montanas'], anchor='s')
     casillas = []
     valores_visibles = []
-    for fila in range(simulador.tamano):
+    for fila in range(simulador.tamano): #Para recorrer las filas y columnas y crear las casillas del lienzo
         fila_casillas = []
         fila_valores = []
         for columna in range(simulador.tamano):
+            '''
+            Calcula el centro de cada casilla para colocar la imagen
+            '''
             x = (columna + 0.5) * tamano_celda
             y = (fila + 0.5) * tamano_celda
             identificador = lienzo.create_image(x, y, state='hidden')
