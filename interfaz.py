@@ -1,6 +1,4 @@
-'''
-Librerias utilizadas
-'''
+
 import os
 import tkinter as tk
 import ctypes
@@ -9,9 +7,7 @@ from PIL import Image, ImageTk
 from simulador import Simulador
 from configuracion import Elemento, tamano_minimo, tamano_maximo
 
-'''
-Rutas para acceder a los recursos y sonido del juego
-'''
+#Para acceder a la musica
 RUTA_BASE = os.path.dirname(os.path.abspath(__file__))
 RUTA_RECURSOS = os.path.join(RUTA_BASE, 'recursos')
 RUTA_MUSICA = os.path.join(RUTA_RECURSOS, 'audio', 'audio-juego.mp3')
@@ -20,17 +16,14 @@ simulador = Simulador()
 TAMANO_LIENZO_MINIMO = 300
 TAMANO_LIENZO_MAXIMO = 600
 
-
+#mantiene fijo el tamaño del mundo
 def calcular_tamano_lienzo(tamano_matriz):
-    """Mantiene fijo el tamaño visual del mundo."""
     return 400
 
 
 ANCHO_MUNDO = calcular_tamano_lienzo(simulador.tamano)
 ALTO_MUNDO = ANCHO_MUNDO
-'''
-Variables de control del estado actual de la interfaz
-'''
+#Variables globales para el estado de la interfaz
 elemento_seleccionado = Elemento.arena
 simulacion_pausada = False
 modo_rectangulo = False
@@ -39,11 +32,11 @@ musica_activa = False
 tamano_celda = ANCHO_MUNDO / simulador.tamano
 imagenes_originales = {} #Almacenamiento de imagenes y casillas del mundo
 imagenes_tk = {}
+imagenes_escaladas = {}
 casillas = []
 valores_visibles = []
-'''
-Relaciona cada elemento con su imagen correspondiente
-'''
+
+# Diccionario que asocia cada elemento con su carpeta y nombre de archivo correspondiente
 
 archivos = { 
     Elemento.arena: ('texturas', 'arena.png'),
@@ -59,20 +52,20 @@ archivos = {
     Elemento.animal: ('animales', 'conejo.png')
 }
 
+ELEMENTOS_ESCALABLES = {Elemento.animal, Elemento.semilla, Elemento.planta_1, Elemento.planta_2, Elemento.planta_3}
+objetos_grandes = []  # Cada item: {'fila': int, 'col': int, 'span': int, 'elemento': Elemento}
 
-def cargar_png(carpeta, nombre):
-    """Abre una imagen PNG conservando su transparencia."""
+# Funciones de la interfaz gráfica
+def cargar_png(carpeta, nombre):#Carga una imagen PNG desde la carpeta de recursos y la convierte a RGBA
     ruta = os.path.join(RUTA_RECURSOS, carpeta, nombre)
     return Image.open(ruta).convert('RGBA')
 
 
-def preparar_imagenes():
-    """Prepara las imágenes del mundo para el tamaño actual de la matriz. dejamos espacio para distinguir entre casillas"""
+def preparar_imagenes():# prepara las imágenes del mundo para el tamaño actual de la matriz. dejamos espacio para distinguir entre casillas
+    imagenes_escaladas.clear()
     imagenes_tk.clear()
     lado = max(1, int(tamano_celda) - 1)
-    '''
-    Recorremos las imagenes y las adaptamos al tamano de las casillas
-    '''
+    # Carga las imágenes originales si no se han cargado previamente
     for elemento, (carpeta, nombre) in archivos.items():
         if elemento not in imagenes_originales:
             imagenes_originales[elemento] = cargar_png(carpeta, nombre)
@@ -87,8 +80,7 @@ def preparar_imagenes():
     imagenes_tk['montanas'] = ImageTk.PhotoImage(montanas)
 
 
-def reconstruir_lienzo():
-    """Crea el fondo y las casillas que se actualizarán durante la simulación."""
+def reconstruir_lienzo():#crea el fondo y las casillas que se actualizarán durante la simulación
     global casillas, valores_visibles
     lienzo.delete('all') #Elimina el contenido anterior y coloca el fondo del mundo
     lienzo.create_image(0, 0, image=imagenes_tk['cielo'], anchor='nw')
@@ -99,9 +91,7 @@ def reconstruir_lienzo():
         fila_casillas = []
         fila_valores = []
         for columna in range(simulador.tamano):
-            '''
-            Calcula el centro de cada casilla para colocar la imagen
-            '''
+            # Calcula la posición del centro de la celda y crea una imagen oculta en esa posición
             x = (columna + 0.5) * tamano_celda
             y = (fila + 0.5) * tamano_celda
             identificador = lienzo.create_image(x, y, state='hidden')
@@ -112,24 +102,151 @@ def reconstruir_lienzo():
     dibujar_mundo()
 
 
-def dibujar_mundo():
-    """Actualiza únicamente las casillas cuyo elemento haya cambiado."""
+
+def obtener_imagen_escalada(elemento, span):#devuelve la imagen escalada a span x span celdas.
+    if span == 1:
+        return imagenes_tk[elemento]
+    clave = (elemento, span)
+    if clave not in imagenes_escaladas:#Si no existe la imagen escalada, se crea y se almacena en el diccionario
+        lado = max(1, int(tamano_celda * span) - 1)
+        imagen = imagenes_originales[elemento].resize((lado, lado), Image.Resampling.NEAREST)
+        imagenes_escaladas[clave] = ImageTk.PhotoImage(imagen)
+    return imagenes_escaladas[clave]
+
+
+ETAPAS_PLANTA = {Elemento.planta_1, Elemento.planta_2, Elemento.planta_3}#Conjunto de elementos que representan etapas de crecimiento de las plantas
+
+
+def sincronizar_objetos_grandes():#Sincroniza cada entidad grande usando una única celda real en la matriz.
+    matriz = simulador._matriz
+    n = simulador.tamano
+    activos = []
+
+    for obj in objetos_grandes:#Recorre cada objeto grande y busca su celda real en la matriz, actualizando su posición y estado según las reglas de germinación y desplazamiento.
+        f, c, s, elem = obj['fila'], obj['col'], obj['span'], obj['elemento']
+
+        encontrado = None #localiza la celda real en la matriz que corresponde al objeto grande, buscando en un área de 3x3 alrededor de la posición actual
+        for df in (-1, 0, 1):
+            for dc in (-1, 0, 1):
+                nf, nc = f + df, c + dc
+                if 0 <= nf < n and 0 <= nc < n:
+                    val = Elemento(matriz[nf][nc])
+                    es_mismo = (val == elem)
+                    es_germinacion = (elem == Elemento.semilla and val in ETAPAS_PLANTA)
+                    es_crecimiento = (elem in ETAPAS_PLANTA and val in ETAPAS_PLANTA)
+                    if es_mismo or es_germinacion or es_crecimiento:
+                        encontrado = (nf, nc, val)
+                        break
+            if encontrado:
+                break
+
+        if not encontrado:
+            continue
+
+        nf, nc, nuevo_elem = encontrado
+        # Extraer el id de la planta antes de limpiar temporalmente la celda
+        id_planta = simulador._planta_en.pop((nf, nc), None)
+        matriz[nf][nc] = Elemento.aire.value
+
+        # Germinar si la semilla grande tocó pasto en cualquiera de las s columnas de su base
+        if nuevo_elem == Elemento.semilla and f + s < n:
+            if any(matriz[f + s][c + dc] == Elemento.pasto for dc in range(s)):
+                simulador._plantar((f, c), 1)
+                id_planta = simulador._planta_en.pop((f, c), None)
+                matriz[f][c] = Elemento.aire.value
+                nuevo_elem = Elemento.planta_1
+
+        # Calcular desplazamiento respetando el bloque completo s x s
+        dest_f, dest_c = f, c
+        if nuevo_elem in (Elemento.semilla, Elemento.animal):
+            if f + s < n and all(matriz[f + s][c + dc] == Elemento.aire for dc in range(s)):#Si hay aire debajo, se desplaza hacia abajo
+                dest_f = f + 1
+            elif nuevo_elem == Elemento.animal and c + s < n:#Si hay aire a la derecha, se desplaza hacia la derecha
+                apoyado = (f + s == n) or any(
+                    matriz[f + s][c + dc] not in (Elemento.aire, Elemento.agua, Elemento.fuego)
+                    for dc in range(s)
+                )
+                libre_der = all(
+                    matriz[f + df][c + s] in (
+                        Elemento.aire, Elemento.pasto,
+                        Elemento.planta_1, Elemento.planta_2, Elemento.planta_3
+                    )
+                    for df in range(s)
+                )
+                apoyado_der = (f + s == n) or any(
+                    matriz[f + s][c + 1 + dc] not in (Elemento.aire, Elemento.agua, Elemento.fuego)
+                    for dc in range(s)
+                )
+                if apoyado and libre_der and apoyado_der:#Si el animal está apoyado y hay espacio libre a la derecha, se desplaza hacia la derecha y elimina cualquier planta o pasto que esté en su camino.
+                    for df in range(s):
+                        celda_der = Elemento(matriz[f + df][c + s])
+                        if celda_der in ETAPAS_PLANTA:#Si hay una planta en el camino, se elimina de la simulación
+                            id_p = simulador._planta_en.get((f + df, c + s))
+                            if id_p is not None:#Si se encuentra un id de planta, se llama al método _quitar_planta para eliminarla de la simulación
+                                simulador._quitar_planta(id_p)
+                        elif celda_der == Elemento.pasto:#Si hay pasto en el camino, se reemplaza por aire
+                            matriz[f + df][c + s] = Elemento.aire.value
+                    dest_c = c + 1
+
+        # Escribir la celda única y mantener su registro activo en _plantas
+        if nuevo_elem in ETAPAS_PLANTA and id_planta is not None:#Si el elemento es una planta y tiene un id de planta válido, se actualiza la posición de la planta en el diccionario _plantas y se registra la nueva posición en _planta_en.
+            simulador._plantas[id_planta].celdas = [(dest_f, dest_c)]
+            simulador._planta_en[(dest_f, dest_c)] = id_planta
+        matriz[dest_f][dest_c] = int(nuevo_elem)
+
+        obj['fila'], obj['col'], obj['elemento'] = dest_f, dest_c, nuevo_elem
+        activos.append(obj)
+
+    objetos_grandes[:] = activos
+
+    # Actualizar la matriz para reflejar los objetos grandes en sus posiciones finales
+def dibujar_mundo():#dibuja los elementos visibles en el lienzo, ocultando las celdas que forman parte de objetos grandes y mostrando la imagen escalada de los objetos grandes en su posición correspondiente.
     matriz = simulador.matriz
-    for fila in range(simulador.tamano):
-        for columna in range(simulador.tamano):
-            elemento = matriz[fila][columna]
-            if valores_visibles[fila][columna] == elemento:
-                continue
+    n = simulador.tamano
+    ocultas = set()
+
+    for obj in objetos_grandes:#Recorre cada objeto grande y marca las celdas que forman parte de él como ocultas, para que no se dibujen individualmente en el lienzo.
+        f, c, s = obj['fila'], obj['col'], obj['span']
+        for df in range(s):
+            for dc in range(s):
+                if (df, dc) != (0, 0):
+                    ocultas.add((f + df, c + dc))
+
+    mapa_principales = {(obj['fila'], obj['col']): obj for obj in objetos_grandes}
+
+    for fila in range(n):#Recorre cada fila y columna de la matriz, actualizando las casillas visibles en el lienzo según el estado de la matriz y los objetos grandes.
+        for columna in range(n):
             identificador = casillas[fila][columna]
-            if elemento == Elemento.aire:
+            if (fila, columna) in ocultas:#Si la celda está marcada como oculta, se oculta la casilla correspondiente en el lienzo y se continúa con la siguiente celda.
                 lienzo.itemconfigure(identificador, state='hidden')
-            else:
+                continue
+
+            if (fila, columna) in mapa_principales:#Si la celda es la celda principal de un objeto grande, se obtiene el objeto correspondiente y se calcula la posición del centro de la imagen escalada del objeto en el lienzo. Luego, se actualiza la casilla correspondiente en el lienzo con la imagen escalada del objeto y se muestra.
+                obj = mapa_principales[(fila, columna)]
+                s = obj['span']
+                elem = obj['elemento']
+                centro_x = (columna + s / 2.0) * tamano_celda
+                centro_y = (fila + s / 2.0) * tamano_celda
+                lienzo.coords(identificador, centro_x, centro_y)
+                lienzo.itemconfigure(
+                    identificador,
+                    image=obtener_imagen_escalada(elem, s),
+                    state='normal'
+                )
+                continue
+
+            elemento = matriz[fila][columna]
+            if elemento == Elemento.aire:#Si la celda contiene aire, se oculta la casilla correspondiente en el lienzo.
+                lienzo.itemconfigure(identificador, state='hidden')
+            else:#Si la celda contiene un elemento visible, se calcula la posición del centro de la celda en el lienzo y se actualiza la casilla correspondiente con la imagen del elemento, mostrando la casilla en el lienzo.
+                centro_x = (columna + 0.5) * tamano_celda
+                centro_y = (fila + 0.5) * tamano_celda
+                lienzo.coords(identificador, centro_x, centro_y)
                 lienzo.itemconfigure(identificador, image=imagenes_tk[elemento], state='normal')
             valores_visibles[fila][columna] = elemento
 
 
-def seleccionar_elemento(elemento):
-    """Selecciona la herramienta y resalta su icono."""
+def seleccionar_elemento(elemento):#selecciona la herramienta y resalta su icono en la interfaz, actualizando la variable global elemento_seleccionado y el texto de la etiqueta correspondiente.
     global elemento_seleccionado
     elemento_seleccionado = elemento
     for tipo, etiqueta in botones_elementos.items():
@@ -137,17 +254,15 @@ def seleccionar_elemento(elemento):
     etiqueta_seleccion.configure(text='Herramienta: ' + nombres[elemento])
 
 
-def coordenadas_validas(evento):
-    """Convierte la posición del mouse a fila y columna de la matriz."""
+def coordenadas_validas(evento):#convierte la posición del mouse a fila y columna de la matriz, verificando que estén dentro de los límites del mundo. Devuelve una tupla (fila, columna) si son válidas, o None si están fuera de los límites.
     fila = int(evento.y * simulador.tamano // ALTO_MUNDO)
     columna = int(evento.x * simulador.tamano // ANCHO_MUNDO)
     if 0 <= fila < simulador.tamano and 0 <= columna < simulador.tamano:
         return fila, columna
     return None
 
-
+#pintar dibuja con el pincel o marca las esquinas de un rectángulo, dependiendo del modo activo. Si está en modo rectángulo, guarda la primera esquina y espera la segunda para rellenar el área seleccionada. Si está en modo pincel, dibuja el elemento seleccionado en la posición del mouse, considerando el tamaño del pincel y evitando solapamientos con objetos grandes.
 def pintar(evento):
-    """Dibuja con el pincel o marca las esquinas de un rectángulo."""
     global primera_esquina
     posicion = coordenadas_validas(evento)
     if posicion is None:
@@ -163,45 +278,74 @@ def pintar(evento):
             primera_esquina = None
             etiqueta_estado.configure(text='Rectángulo aplicado')
     else:
-        simulador.dibujar(fila, columna, elemento_seleccionado)
+        span = simulador.tamano_pincel
+        if elemento_seleccionado in ELEMENTOS_ESCALABLES and span > 1:
+            desplazamiento = (span - 1) // 2
+            f0 = max(0, min(simulador.tamano - span, fila - desplazamiento))
+            c0 = max(0, min(simulador.tamano - span, columna - desplazamiento))
+            solapado = any(
+                not (f0 + span <= o['fila'] or o['fila'] + o['span'] <= f0 or
+                     c0 + span <= o['col'] or o['col'] + o['span'] <= c0)
+                for o in objetos_grandes
+            )
+            zona_libre = all(
+                simulador._matriz[f0 + df][c0 + dc] == Elemento.aire
+                for df in range(span) for dc in range(span)
+            )
+            if not solapado and zona_libre:
+                # Solo una celda real en la matriz; el tamaño visual es s x s
+                simulador._matriz[f0][c0] = int(elemento_seleccionado)
+                objetos_grandes.append({
+                    'fila': f0, 'col': c0, 'span': span, 'elemento': elemento_seleccionado
+                })
+        else:
+            simulador.dibujar(fila, columna, elemento_seleccionado)
+            if elemento_seleccionado == Elemento.aire:
+                # Si se borra cualquier parte del área visual s x s, eliminar el objeto completo
+                restantes = []
+                for o in objetos_grandes:
+                    if (o['fila'] <= fila < o['fila'] + o['span'] and
+                            o['col'] <= columna < o['col'] + o['span']):
+                        simulador._quitar_estado((o['fila'], o['col']))
+                        simulador._matriz[o['fila']][o['col']] = Elemento.aire.value
+                    else:
+                        restantes.append(o)
+                objetos_grandes[:] = restantes
     dibujar_mundo()
 
-
-def pintar_arrastrando(evento):
-    """Permite dibujar mientras se mantiene presionado el mouse."""
+def pintar_arrastrando(evento):#para que el usuario pueda dibujar mientras mantiene presionado el mouse, llamando a la función pintar con la posición actual del mouse.
     if not modo_rectangulo:
+        if elemento_seleccionado in ELEMENTOS_ESCALABLES and simulador.tamano_pincel > 1:
+            return
         pintar(evento)
 
 
-def actualizar_mundo():
-    """Avanza la simulación y actualiza los elementos visibles."""
+def actualizar_mundo():#avanza la simulación y actualiza los elementos visibles en el lienzo, llamando a la función sincronizar_objetos_grandes y dibujar_mundo. Se ejecuta cada 100 ms mediante el método after de la ventana principal.
     if not simulacion_pausada:
         simulador.avanzar()
+        sincronizar_objetos_grandes()
         dibujar_mundo()
     ventana.after(100, actualizar_mundo)
 
 
-def cambiar_tamano_pincel(valor):
-    """Cambia el tamaño del pincel del simulador."""
+def cambiar_tamano_pincel(valor):#cambia el tamaño del pincel del simulador según el valor recibido del control deslizante, convirtiéndolo a entero y llamando al método cambiar_pincel del simulador.
     simulador.cambiar_pincel(int(float(valor)))
 
-
-def pausar_continuar():
-    """Pausa o reanuda la simulación."""
+#Ajustes de música y simulación
+def pausar_continuar():#pausa o reanuda la simulación, alternando el valor de la variable global simulacion_pausada y actualizando el texto del botón correspondiente.
     global simulacion_pausada
     simulacion_pausada = not simulacion_pausada
     boton_pausa.configure(text='▶ Continuar' if simulacion_pausada else '⏸ Pausar')
 
 
-def reproducir_musica():
-    """Enciende o apaga la música de fondo mediante el reproductor de Windows."""
+def reproducir_musica():#enciende o apaga la música de fondo mediante el reproductor de Windows, verificando si el archivo de audio existe y mostrando mensajes de error si ocurre algún problema al abrir, reproducir o detener el audio.
     global musica_activa
 
     if not os.path.isfile(RUTA_MUSICA):
         messagebox.showerror('Error de música', 'No se encontró el archivo de audio.')
         return
 
-    if musica_activa:
+    if musica_activa:#Si la música ya está activa, se detiene y se actualiza el estado del botón.
         resultado = ctypes.windll.winmm.mciSendStringW(
             'stop sandbox_musica', None, 0, None
         )
@@ -235,7 +379,7 @@ def reproducir_musica():
     boton_musica.configure(text='♫ Quitar música')
 
 
-def cerrar_ventana():
+def cerrar_ventana():#Para la música antes de cerrar la aplicación, verificando si la música está activa y deteniéndola mediante el reproductor de Windows. Luego, destruye la ventana principal para finalizar la aplicación.
     """Detiene la música antes de cerrar la aplicación."""
     if musica_activa:
         ctypes.windll.winmm.mciSendStringW(
@@ -247,25 +391,23 @@ def cerrar_ventana():
     ventana.destroy()
 
 
-def activar_rectangulo():
-    """Activa o desactiva el modo de relleno rectangular."""
+def activar_rectangulo():#Activa o desactiva el modo de relleno rectangular.
     global modo_rectangulo, primera_esquina
     modo_rectangulo = not modo_rectangulo
     primera_esquina = None
     boton_rectangulo.configure(text='▣ Rectángulo: ON' if modo_rectangulo else '▣ Rectángulo: OFF')
     etiqueta_estado.configure(text='Seleccioná dos esquinas' if modo_rectangulo else 'Pincel libre')
 
-
-def limpiar_mundo():
-    """Limpia la matriz y actualiza el mundo."""
+#Ajustes de mundo y archivos
+def limpiar_mundo():#limpia la matriz y actualiza el mundo, eliminando todos los elementos y objetos grandes, y restableciendo la variable primera_esquina a None. Luego, llama a la función dibujar_mundo para reflejar los cambios en el lienzo.
     global primera_esquina
     simulador.limpiar()
     primera_esquina = None
+    objetos_grandes.clear()
     dibujar_mundo()
 
 
-def cambiar_tamano_matriz():
-    """Redimensiona la matriz y reconstruye las casillas gráficas."""
+def cambiar_tamano_matriz():#Redimensiona la matriz y reconstruye las casillas gráficas.
     global tamano_celda, primera_esquina, ANCHO_MUNDO, ALTO_MUNDO
     try:
         simulador.redimensionar(int(escala_matriz.get()))
@@ -277,13 +419,13 @@ def cambiar_tamano_matriz():
         escala_pincel.configure(from_=1, to=simulador.tamano)
         escala_pincel.set(simulador.tamano_pincel)
         preparar_imagenes()
+        objetos_grandes.clear()
         reconstruir_lienzo()
     except Exception as error:
         messagebox.showerror('Error al cambiar tamaño', str(error))
 
 
-def guardar_mundo():
-    """Guarda la simulación mediante el método del simulador."""
+def guardar_mundo():#Guarda la simulación en un archivo JSON.
     ruta = filedialog.asksaveasfilename(defaultextension='.json', filetypes=[('Archivos JSON', '*.json')])
     if ruta:
         try:
@@ -292,11 +434,10 @@ def guardar_mundo():
             messagebox.showerror('Error al guardar', str(error))
 
 
-def cargar_mundo():
-    """Carga un mundo y muestra un error si el archivo no es válido."""
+def cargar_mundo():#Carga un mundo desde un archivo JSON.
     global tamano_celda, primera_esquina, ANCHO_MUNDO, ALTO_MUNDO
     ruta = filedialog.askopenfilename(filetypes=[('Archivos JSON', '*.json')])
-    if ruta:
+    if ruta:#Si se selecciona un archivo, intenta cargarlo y actualizar la interfaz con el nuevo tamaño de mundo y las imágenes correspondientes. Si ocurre un error durante la carga, muestra un mensaje de error.
         try:
             simulador.cargar(ruta)
             ANCHO_MUNDO = calcular_tamano_lienzo(simulador.tamano)
@@ -308,11 +449,12 @@ def cargar_mundo():
             escala_pincel.configure(from_=1, to=simulador.tamano)
             escala_pincel.set(simulador.tamano_pincel)
             preparar_imagenes()
+            objetos_grandes.clear()
             reconstruir_lienzo()
-        except Exception as error:
+        except Exception as error:#Si ocurre un error durante la carga, muestra un mensaje de error.
             messagebox.showerror('No se pudo cargar el mundo', str(error))
 
-
+# Diccionario que asocia cada elemento con su nombre para mostrar en la interfaz
 nombres = {
     Elemento.arena: 'Arena', Elemento.agua: 'Agua', Elemento.piedra: 'Piedra',
     Elemento.tierra: 'Tierra', Elemento.fuego: 'Fuego', Elemento.semilla: 'Semilla',
@@ -324,7 +466,7 @@ ventana.title('Sandbox de Elementos - Pixel Art')
 ventana.geometry('1050x760')
 ventana.configure(bg='#d6e9d1')
 
-try:
+try:#Intenta preparar las imágenes para la interfaz.
     preparar_imagenes()
 except (OSError, FileNotFoundError) as error:
     messagebox.showerror('Faltan recursos gráficos', 'Revisá la carpeta recursos.\n\n' + str(error))
@@ -348,7 +490,7 @@ marco_iconos.pack(pady=8)
 botones_elementos = {}
 imagenes_iconos = {}
 
-for indice, (elemento, nombre) in enumerate(nombres.items()):
+for indice, (elemento, nombre) in enumerate(nombres.items()):#Crea los iconos de los elementos en la interfaz, cargando las imágenes correspondientes y asociándolas a botones que permiten seleccionar el elemento para dibujar en el lienzo. Cada icono se coloca en un marco con un borde y un fondo, y se vincula a la función seleccionar_elemento para actualizar la herramienta activa.
     archivo = 'borrador.png' if elemento == Elemento.aire else nombre.lower() + '.png'
     imagen = cargar_png('iconos', archivo).resize((34, 34), Image.Resampling.NEAREST)
     imagenes_iconos[elemento] = ImageTk.PhotoImage(imagen)
